@@ -13,7 +13,6 @@ nltk = "*"
 fastapi = "*"
 jinja2 = "*"
 uvicorn = "*"
-streamlit = "*"
 streamlit-chat = "*"
 tqdm = "*"
 isort = "*"
@@ -21,7 +20,6 @@ langchainhub = "*"
 firecrawl-py = "*"
 langchain-community = "*"
 langsmith = "*"
-pillow = "*"
 langchain-pinecone = "*"
 certifi = "*"
 langchain-chroma = "*"
@@ -33,7 +31,7 @@ ipykernel = "*"
 
 [requires]
 python_version = "3.11"
-python_full_version = "3.11.0"
+# python_full_version = "3.11.0"
 
 [pipenv]
-allow_prereleases = true
+# allow_prereleases = true

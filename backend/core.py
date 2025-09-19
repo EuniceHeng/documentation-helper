@@ -87,7 +87,13 @@ def run_llm(query: str):
     # 8. Execute the chain with the user’s actual query
     # - Returns a dictionary with keys like "answer", "context", etc.
     result = qa.invoke(input={"input": query})
-    return result
+
+    new_result = {
+        "query": result["input"],
+        "result": result["answer"],
+        "source_documents": result["context"],
+    }
+    return new_result
 
 
 if __name__ == "__main__":
@@ -97,4 +103,4 @@ if __name__ == "__main__":
     # res = run_llm(query="How to make Pizza?")
 
     # Print only the model's grounded answer
-    print(res["answer"])
+    print(res["result"])
