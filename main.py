@@ -1,10 +1,10 @@
 from typing import Set
 
 from backend.core import run_llm
-
 import streamlit as st
 
-st.header("LangChain Udemy Course - Documentation Helper Bot")
+st.header("LangChain Udemy Course- Documentation Helper Bot")
+
 
 prompt = st.text_input("Prompt", placeholder="Enter your prompt here..")
 
@@ -22,7 +22,7 @@ def create_sources_string(source_urls: Set[str]) -> str:
     sources_list.sort()
     sources_string = "sources:\n"
     for i, source in enumerate(sources_list):
-        sources_string += f"- {source}\n"
+        sources_string += f"{i+1}. {source}\n"
     return sources_string
 
 
