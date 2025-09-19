@@ -1,73 +1,100 @@
 from dotenv import load_dotenv
+from langchain.chains.retrieval import create_retrieval_chain
+from langchain_ollama import ChatOllama  # ✅ Chat-based interface for Ollama models
+from langchain_core.prompts import PromptTemplate
 
 load_dotenv()
-from typing import Any, Dict, List
 
 from langchain import hub
 from langchain.chains.combine_documents import create_stuff_documents_chain
-from langchain.chains.history_aware_retriever import \
-    create_history_aware_retriever
-from langchain.chains.retrieval import create_retrieval_chain
-from langchain_chroma import Chroma
-from langchain_core.output_parsers import StrOutputParser
-from langchain_core.runnables import RunnablePassthrough
+from langchain_pinecone import PineconeVectorStore, PineconeEmbeddings
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 
-from consts import INDEX_NAME
 
-embeddings = OpenAIEmbeddings(model="text-embedding-3-small")
-chroma = Chroma(persist_directory="chroma_db", embedding_function=embeddings)
+INDEX_NAME = (
+    "langchain-docs-2025"  # ✅ Name of the Pinecone index you have already set up
+)
 
 
-def run_llm(query: str, chat_history: List[Dict[str, Any]] = []):
-    embeddings = OpenAIEmbeddings(model="text-embedding-3-small")
-    docsearch = Chroma(persist_directory="chroma_db", embedding_function=embeddings)
-    chat = ChatOpenAI(verbose=True, temperature=0)
+def run_llm(query: str):
+    """
+    Orchestrates the flow of:
+    1. Use Pinecone embeddings to encode the query
+    2. Retrieve the most relevant documents from Pinecone
+    3. Pass those documents into ChatOllama for a grounded answer
+    """
 
-    rephrase_prompt = hub.pull("langchain-ai/chat-langchain-rephrase")
+    # 1. Create an embedding function using PineconeEmbeddings
+    # - This converts text into vectors for semantic search inside Pinecone.
+    # - Replace "default" with the specific model configured in your Pinecone project (if necessary).
+    embeddings = PineconeEmbeddings(model="llama-text-embed-v2")
+    # embeddings = OpenAIEmbeddings(model="text-embedding-3-small")
 
-    retrieval_qa_chat_prompt = hub.pull("langchain-ai/retrieval-qa-chat")
+    # 2. Connect to Pinecone Vector Database
+    # - `PineconeVectorStore` links to an existing Pinecone index.
+    # - It handles storing and retrieving documents based on their embeddings.
+    docsearch = PineconeVectorStore(index_name=INDEX_NAME, embedding=embeddings)
+
+    # 3. Initialize the chat model (Ollama running locally)
+    # - "llama3" must be available via your local Ollama instance.
+    # - You can swap models here (e.g., "mistral", "phi3", etc.).
+    chat = ChatOllama(
+        model="gpt-oss:20b",
+        temperature=0,
+        reasoning=True,  # This enables explicit reasoning handling if supported
+        verbose=True,
+    )
+
+    # chat = ChatOpenAI(verbose=True, temperature=0)
+
+    # 4. Optionally, load a pre-defined retriever + QA prompt template from LangChain Hub
+    # - This ensures retrieved documents are woven into the question-answer process.
+    retrieval_qa_chat_prompt: PromptTemplate = hub.pull(
+        "langchain-ai/retrieval-qa-chat",
+    )
+
+    # 5. Define a fallback custom retrieval QA template
+    # - Places the retrieved "context" into a structured prompt.
+    # - Forces the model to only answer from context and explicitly refuse if not found.
+    template = """
+    Answer any user questions based solely on the context below:
+
+    <context>
+    {context}
+    </context>
+
+    If the answer is not provided in the context say "Answer not in context"
+    Question:
+    {input}
+    """
+    # retrieval_qa_chat_prompt2 = PromptTemplate.from_template(template=template)
+
+    # 6. Create a "stuff documents chain"
+    # - This chain stitches together all retrieved documents and inserts them into the prompt.
+    # - Uses ChatOllama as the underlying model.
     stuff_documents_chain = create_stuff_documents_chain(chat, retrieval_qa_chat_prompt)
 
-    history_aware_retriever = create_history_aware_retriever(
-        llm=chat, retriever=docsearch.as_retriever(), prompt=rephrase_prompt
-    )
+    # 7. Build the final retrieval chain
+    # - This connects Pinecone (retriever) with the language model (ChatOllama + prompt).
+    # - Workflow:
+    #   a. Convert query → embedding → retrieve docs from Pinecone
+    #   b. Inject docs into QA prompt
+    #   c. Pass full prompt into ChatOllama → get contextual answer
     qa = create_retrieval_chain(
-        retriever=history_aware_retriever, combine_docs_chain=stuff_documents_chain
+        retriever=docsearch.as_retriever(), combine_docs_chain=stuff_documents_chain
     )
 
-    result = qa.invoke(input={"input": query, "chat_history": chat_history})
+    # 8. Execute the chain with the user’s actual query
+    # - Returns a dictionary with keys like "answer", "context", etc.
+    result = qa.invoke(input={"input": query})
     return result
 
 
-def format_docs(docs):
-    return "\n\n".join(doc.page_content for doc in docs)
+if __name__ == "__main__":
+    ### Example test run ###
+    # - Change the query below to test your setup.
+    res = run_llm(query="What is LangChain?")
+    # res = run_llm(query="How to make Pizza?")
 
-
-def run_llm2(query: str, chat_history: List[Dict[str, Any]] = []):
-    embeddings = OpenAIEmbeddings(model="text-embedding-3-small")
-    docsearch = Chroma(persist_directory="chroma_db", embedding_function=embeddings)
-    chat = ChatOpenAI(model="gpt-4o-mini", verbose=True, temperature=0)
-
-    rephrase_prompt = hub.pull("langchain-ai/chat-langchain-rephrase")
-
-    retrieval_qa_chat_prompt = hub.pull("langchain-ai/retrieval-qa-chat")
-
-    rag_chain = (
-        {
-            "context": docsearch.as_retriever() | format_docs,
-            "input": RunnablePassthrough(),
-        }
-        | retrieval_qa_chat_prompt
-        | chat
-        | StrOutputParser()
-    )
-
-    retrieve_docs_chain = (lambda x: x["input"]) | docsearch.as_retriever()
-
-    chain = RunnablePassthrough.assign(context=retrieve_docs_chain).assign(
-        answer=rag_chain
-    )
-
-    result = chain.invoke({"input": query, "chat_history": chat_history})
-    return result
+    # Print only the model's grounded answer
+    print(res["answer"])
